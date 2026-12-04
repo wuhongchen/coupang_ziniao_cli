@@ -4,7 +4,11 @@
 
 仓库只包含通用代码和虚构测试样例；不提供店铺配置、业务数据、密钥或登录态。广告功能仅下载数据，不调价、不改预算、不增删词、不发布广告；不创建定时任务、不直调 Coupang 页面外数据接口。
 
-## 首次使用
+## 分类选品研究
+
+新增独立入口 `./research-cli/wing-research`：分类树与 c_code 发现、批量商品榜单和Top关键词采集、gzip/SHA256核验、中文快照对比，以及可选的授权商品查询服务销量/PV补查。店铺、标签页、目录与查询服务均由本地参数提供，不附带历史业务数据。详见[分类研究 CLI 中文使用说明](research-cli/README.md)。
+
+## 首次使用与授权
 
 请按照[《Agent CLI 使用方式及能力介绍》](https://yxgb3sicy7.feishu.cn/wiki/JXOLwgkFIinBlSkKov6cpTEXn4g)完成紫鸟 API 开通与配置。
 

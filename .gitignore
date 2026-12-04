@@ -12,3 +12,8 @@ __pycache__/
 *.sqlite*
 *.db
 node_modules/
+stores/
+outputs/
+raw/
+categories/
+*.json.gz
