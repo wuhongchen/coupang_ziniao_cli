@@ -53,7 +53,7 @@ ziniao-cli page list --store-id "$BROWSER_ID"
 # 去掉 --limit，以同一命令继续剩余分类。
 ```
 
-也可以传入自己已有的完整分类编号目录，不必重复扫描。JSON要求：`status=complete`，`total=verified=routes条数`；每条 route 有唯一数字字符串 `c_code`，可带 `names`、`names_ko`、`indices`、`source_file`、`observed_at`。保留原目录的 source 信息，不内置某个店铺的763条数据。
+也可以传入自己已有的完整分类编号目录，不必重复扫描。JSON要求：`status=complete`，`total=verified=routes条数`；每条 route 有唯一数字字符串 `c_code`，可带 `names`、`names_ko`、`indices`、`source_file`、`observed_at`。保留原目录的 source 信息，不内置某个店铺的分类编号或数据。
 
 采集过去30天页面可见的分类概览、商品榜单与Top关键词（含搜索量、曝光、点击、页面价格等）。不展开每个商品的Top10关键词，不把榜单点击称为PV，不从类目数据推算销量。
 
@@ -73,7 +73,7 @@ DATA_ROOT/
     完整性核验.json                    # 全部完成并校验后才生成
 ```
 
-同一天需要第二个独立快照时，明确提供新的 `--batch-name`；默认 `category_research`。已完成批次幂等返回；中断批次续跑，不手动改断点、不补零。点击失败不切换通道重放。暂无数据单列，订阅失效、验证码、登录、页面模块变化及内存安全阈值会中止。
+同一天需要第二个独立快照时，明确提供新的 `--batch-name`；默认 `category_research`。已完成批次幂等返回；中断批次续跑，不手动改断点、不补零。默认使用前台页面操作；明确指定 `--background` 时使用后台标签唯一可见布局控件的页面点击处理器，身份和页面模块仍须核验。暂无数据单列；采集中某分类明确显示订阅限制时，保存对应页面及哈希，写入 `跳过分类.csv` 后继续，不开通订阅。doctor入口检查发现未订阅、验证码、登录、页面模块变化及内存安全阈值仍会中止。collect可从已核实身份的分类订阅detail页导航到下一个待采分类，以支持订阅跳过后的分批续跑。最终核验分别报告实际采集与订阅跳过数量，其他错误不能作为订阅跳过。
 
 ### 4. 完整性核验与对比
 
@@ -109,3 +109,64 @@ python3 -m compileall -q research-cli
 ```
 
 测试使用虚构记录和模拟接口。历史采集原始文件可通过verify命令只读核验；测试通过不代表当前账户仍有商业洞察权限。页面结构或语言变化时需重新核验选择器，不绕过验证码或权限。
+
+### 采集失败与重试
+
+品类页面加载或分页超时、临时 CDP/标签页错误，每个类目最多尝试 3 次（首次失败等待 3 秒，第二次等待 6 秒），日志显示 `RETRY`。耗尽尝试后显示 `FAILED_CONTINUE`，将类目编号、错误、时间和尝试次数写入 `manifest.json` 的 `failures`，继续后续类目。详细尝试记录保存在 `diagnostics/retries/`。
+
+分批 `--limit` 续跑会保存下一类目位置，避免失败类目阻塞后续批次。整轮仍有失败时状态为 `partial`，不标记为完成；重新运行可补采失败类目，成功后清除故障记录，已成功类目不重复采集。登录失效、店铺身份或页面模块变化、内存安全阈值仍会停止，需恢复环境后续跑。确认需要订阅的类目仍单独跳过。
+
+## 官方目录 → 采集 → 核对 → 分析
+
+以下命令不依赖临时脚本。先从 Wing 正常下载官方分类 Excel，按一级分类分别导入；官方表同一编号可能有多行，导入按编号去重、校验路径冲突并保留原文件 SHA256，不把表格行数当分类数。此目录是候选范围，不表示所有页面都有权限或数据。
+
+```bash
+"$RESEARCH" catalog-import --file "$OFFICIAL_XLSX" --destination "$CATALOG_DIR" --chunk-size 100
+# 输出 catalog.json（完整范围）及 part_000.json 等分批目录。
+"$RESEARCH" --output-root "$DATA_ROOT" --target-id "$TARGET_ID" \
+  --root-category "$ROOT_CATEGORY" --run-date "$RUN_DATE" --batch-name category_part_000 \
+  collect --catalog "$CATALOG_DIR/part_000.json" --background
+```
+
+每个分批目录使用独立 `--batch-name`。后续分批复用明确选择的同一店铺标签，顺序执行；本版本不提供多标签并发调度。不中断其他采集进程来抢锁。`--background` 不自动创建/关闭标签；标签丢失仍记录失败，不会猜测另一个标签。
+
+### 定点补采和重新检查暂无数据
+
+```bash
+# 自动跳过成功榜单，补采指定分类的失败/页面错误榜单；编号必须来自当前目录。
+"$RESEARCH" --output-root "$DATA_ROOT" --target-id "$TARGET_ID" \
+  --root-category "$ROOT_CATEGORY" --run-date "$RUN_DATE" --batch-name "$BATCH_NAME" \
+  collect --catalog "$CATALOG_JSON" --retry-code "$CATEGORY_CODE" --background
+# 也重新检查指定分类的“暂无数据”榜单；不填零，不把空榜单标成采集失败。
+"$RESEARCH" --output-root "$DATA_ROOT" --target-id "$TARGET_ID" \
+  --root-category "$ROOT_CATEGORY" --run-date "$RUN_DATE" --batch-name "$BATCH_NAME" \
+  collect --catalog "$CATALOG_JSON" --retry-code "$CATEGORY_CODE" --retry-unavailable --background
+```
+
+`--retry-code` 可重复；不传则处理当前目录全部待处理类目。`--retry-unavailable` 可以用于已完成批次。已成功的另一张榜单保留旧数据与原采集时间；更新的榜单单独记录 `observed_at` 和原始归档时间。页面明确“发生了错误”也进入3次尝试，耗尽后保留诊断并继续；平台明确暂无数据不反复自动请求。
+
+### 全量数据核对
+
+```bash
+"$RESEARCH" audit --batch "$BATCH_A" --batch "$BATCH_B" --report "$NEW_AUDIT_JSON"
+```
+
+显式传入本次需要合并核对的批次，可跨一级分类，但必须同店铺、同统计窗口。不要混入试采重复批次；重复类目、身份不符、范围遗漏、文件损坏或CSV字段错位会失败。支持将早期部分批次与后续补充批次一起核对，按所有目录的编号并集核验覆盖，不要求每个旧批次状态都为complete；状态差异会列为警告。
+
+核对分类路径/编号、原始gzip哈希和页面URL、完整行与指标、CSV各字段、暂无数据和订阅跳过证据。排名跳号如果与原始HTML一致会列为警告，不误报采集漏行。输出包含异常、警告、各榜单状态、采集日期和计数；失败退出码为1，核对通过为0。原有 `verify` 是较轻量的单批次发布检查，深度检查使用 `audit`。
+
+### 自动基础分析
+
+```bash
+"$RESEARCH" analyze --batch "$BATCH_A" --batch "$BATCH_B" \
+  --destination "$NEW_ANALYSIS_DIR" --focus 家纺 --focus 宠物 \
+  --min-search 10000 --min-clicks 3000 --min-growth 5
+```
+
+先执行同样的深度核对，失败则不发布分析。输出 `分析报告.md`、`分析数据.json`、`类目统计.csv`、`关键词去重统计.csv`、`核对结果.json`。输出目录必须是新目录。
+
+默认关注家纺和宠物；`--focus` 可重复，其他值按分类路径文本筛选。家纺映射床品、地毯/垫子、窗帘/床帘、靠垫/坐垫、布艺小物/布套五分支，也包含配件。所有分类始终保留在全量统计中。
+
+报告展示类目点击排名、搜索与点击双增长关键词，以及“关键词上涨但类目下降”的分歧。候选门槛为搜索量至少min-search、点击至少min-clicks、搜索增长严格大于min-growth且点击增长大于0；不是平台评分或自动选品决策。关键词跨类目保留该范围内点击最高的一条，不求和；空格变体不合并。商品样本前5点击占比不等于品牌或全市场份额。品牌词、机器翻译、产品规格、成本与利润仍需人工核实。采集跨日会明确显示日期，不将滚动30天快照解释为同一时点。
+
+成功榜单会立即写入分类JSON，即使另一榜单失败也保留已完成工作；manifest仍记录未解决失败，不会因此把部分分类标为完整。

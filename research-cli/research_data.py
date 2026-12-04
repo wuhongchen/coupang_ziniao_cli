@@ -2,6 +2,7 @@
 from pathlib import Path
 from collections import defaultdict
 import csv,gzip,hashlib,json,math,re
+from urllib.parse import urlsplit,parse_qs
 
 def validate_catalog(data):
  routes=data.get('routes',[])
@@ -18,7 +19,13 @@ def inside(root,name):
 def verify_batch(root):
  root=Path(root);m=json.loads((root/'manifest.json').read_text());routes=validate_catalog(json.loads((root/'分类编号目录.json').read_text()))
  entries=list(m.get('results',{}).values());expected={r['c_code'] for r in routes}
- if m.get('status')!='complete' or m.get('failures') or m.get('dataset_issues') or len(entries)!=len(expected) or {r['c_code'] for r in entries}!=expected:raise ValueError('批次未完整完成，不能发布完整结果')
+ skipped=list(m.get('skipped',{}).values());saved_codes={r['c_code'] for r in entries};skipped_codes={r['c_code'] for r in skipped}
+ if m.get('status')!='complete' or m.get('failures') or m.get('dataset_issues') or len(entries)!=len(saved_codes) or len(skipped)!=len(skipped_codes) or saved_codes & skipped_codes or saved_codes|skipped_codes!=expected:raise ValueError('批次未完整完成，不能发布完整结果')
+ for e in skipped:
+  raw=e.get('evidence',{});b=inside(root,raw.get('path','')).read_bytes()
+  if hashlib.sha256(b).hexdigest()!=raw.get('sha256'):raise ValueError('跳过分类证据哈希不符')
+  page=json.loads(gzip.decompress(b));url=urlsplit(page.get('url',''))
+  if e.get('reason')!='subscription_required' or url.hostname!='wing.coupang.com' or url.path!='/tenants/business-insight/category-analysis/detail' or parse_qs(url.query).get('c_code')!=[e['c_code']] or page.get('breadcrumb') or page.get('rows') or not any(t in page.get('text','') for t in ('立即订阅查看详情','지금 구독하고 확인')):raise ValueError('缺少对应分类的订阅限制证据')
  counts={'products':0,'keywords':0,'raw':0};unavailable=[]
  for e in entries:
   d=json.loads(inside(root,e['file']).read_text())
@@ -34,7 +41,7 @@ def verify_batch(root):
  for filename,key in [('商品榜单.csv','products'),('关键词搜索量.csv','keywords')]:
   with (root/filename).open(encoding='utf-8-sig') as f:count=sum(1 for _ in csv.DictReader(f))
   if count!=counts[key]:raise ValueError('CSV与分类JSON条数不一致')
- return {'status':'verified','categories':len(expected),'counts':counts,'unavailable':unavailable}
+ return {'status':'verified','requested_categories':len(expected),'categories':len(entries),'counts':counts,'unavailable':unavailable,'skipped':skipped}
 
 def numeric(value):
  s=str(value if value is not None else '').replace(',','').replace('₩','').strip()

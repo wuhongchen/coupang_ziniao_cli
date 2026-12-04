@@ -10,12 +10,12 @@ from research_data import validate_catalog,verify_batch,compare_rows,normalize_l
 def write(path,value):
  path=Path(path);path.parent.mkdir(parents=True,exist_ok=True);tmp=path.with_suffix(path.suffix+'.tmp');tmp.write_text(json.dumps(value,ensure_ascii=False,indent=2),encoding='utf-8');tmp.replace(path)
 
-def check_page(info,profile):
+def check_page(info,profile,background=False,allow_subscription=False):
  import ziniao_preflight as p
  p.guard(info)
  if urlsplit(info.get('url','')).hostname!='wing.coupang.com' or profile['expected_title'] not in info.get('title',''):raise RuntimeError('STORE_PAGE_UNVERIFIED: 指定标签页店铺身份不符')
- if info.get('visible')!='visible':raise RuntimeError('PAGE_NOT_VISIBLE: 请将指定采集标签切到前台；CLI不自动抢占窗口')
- if any(x in info.get('text','') for x in ('立即订阅查看详情','지금 구독하고 확인')):raise RuntimeError('SUBSCRIPTION_REQUIRED: 当前商业洞察订阅权限不可用')
+ if not background and info.get('visible')!='visible':raise RuntimeError('PAGE_NOT_VISIBLE: 请将指定采集标签切到前台；CLI不自动抢占窗口')
+ if not (allow_subscription and urlsplit(info.get('url','')).path=='/tenants/business-insight/category-analysis/detail') and any(x in info.get('text','') for x in ('立即订阅查看详情','지금 구독하고 확인')):raise RuntimeError('SUBSCRIPTION_REQUIRED: 当前商业洞察订阅权限不可用')
 
 def bind_manifest(out,profile,root_category,preset,routes):
  identity={'store_id':profile['store_id'],'root_category':root_category,'preset':preset,'catalog_codes_sha256':hashlib.sha256(json.dumps(sorted(r['c_code'] for r in routes)).encode()).hexdigest()}
@@ -36,11 +36,11 @@ def live(args):
  out=root/'stores'/profile['browser_id']/args.run_date/args.batch_name
  if args.command!='doctor' and not args.root_category:raise ValueError('请提供页面显示的--root-category')
  with browser_lease(root):
-  rt.configure(root,out,profile,args.target_id,args.root_category)
+  rt.configure(root,out,profile,args.target_id,args.root_category,getattr(args,'background',False))
   report={'status':'running'}
   def inspect():
    info=rt.ev('({url:location.href,title:document.title,visible:document.visibilityState,text:document.body.innerText,captcha:[...document.querySelectorAll("iframe[src*=captcha],input[name=captcha]")].some(e=>e.getClientRects().length)})')
-   check_page(info,profile);return info
+   check_page(info,profile,getattr(args,'background',False),allow_subscription=args.command=='collect');return info
   try:
    report['environment']=preflight.doctor()
    stores=[s for s in preflight.store_items() if s['browser_id']==profile['browser_id'] and s['store_name']==profile['store_name']]
@@ -56,11 +56,11 @@ def live(args):
    catalog=out/'分类编号目录.json'
    if not catalog.exists():write(catalog,supplied)
    from wing_category_data_urls import run_urls
-   run_urls(args.limit)
+   run_urls(args.limit,retry_unavailable=args.retry_unavailable,codes=args.retry_code)
    m=json.loads((out/'manifest.json').read_text())
    if m['status']=='complete':
     result=verify_batch(out);write(out/'完整性核验.json',result);return {**result,'directory':str(out)}
-   return {'status':m['status'],'saved_categories':len(m['results']),'directory':str(out)}
+   return {'status':m['status'],'saved_categories':len(m['results']),'failed_categories':len(m.get('failures',{})),'failures':m.get('failures',{}),'directory':str(out)}
   current=urlsplit(info['url'])
   if current.path!='/tenants/business-insight/category-analysis/detail':raise ValueError('请先用正常页面打开品类分析detail页，再执行分类发现；不复用其他模块')
   if args.command=='discover':
@@ -137,14 +137,31 @@ def main(argv=None):
  p=argparse.ArgumentParser(description=__doc__);p.add_argument('--output-root',type=Path);p.add_argument('--target-id');p.add_argument('--root-category');p.add_argument('--run-date',default=str(date.today()));p.add_argument('--batch-name',default='category_research');p.add_argument('--preset',choices=['LAST_31_1_DAYS'],default='LAST_31_1_DAYS');env.options(p)
  sub=p.add_subparsers(dest='command',required=True)
  for name in ('doctor','discover','catalog'):sub.add_parser(name)
- c=sub.add_parser('collect');c.add_argument('--catalog',type=Path,required=True);c.add_argument('--limit',type=int)
+ c=sub.add_parser('collect');c.add_argument('--catalog',type=Path,required=True);c.add_argument('--limit',type=int);c.add_argument('--background',action='store_true',help='指定后台标签的页面控件操作，不抢占前台');c.add_argument('--retry-code',action='append',help='只补采指定分类，可重复；已成功榜单保留');c.add_argument('--retry-unavailable',action='store_true',help='重新检查平台暂无数据的榜单')
  v=sub.add_parser('verify');v.add_argument('directory',type=Path)
  c=sub.add_parser('compare');c.add_argument('--previous',type=Path,required=True);c.add_argument('--current',type=Path,required=True);c.add_argument('--destination',type=Path,required=True)
  q=sub.add_parser('lookup');q.add_argument('--ids-file',type=Path,required=True);q.add_argument('--lookup-url',required=True);q.add_argument('--key-env',required=True);q.add_argument('--destination',type=Path,required=True)
+ i=sub.add_parser('catalog-import',help='从下载的官方XLSX导入去重分类编号')
+ i.add_argument('--file',type=Path,required=True);i.add_argument('--destination',type=Path,required=True);i.add_argument('--chunk-size',type=int,default=100)
+ a=sub.add_parser('audit',help='离线核对一个或多个显式批次的全部字段及原始证据')
+ a.add_argument('--batch',type=Path,action='append',required=True);a.add_argument('--report',type=Path)
+ a=sub.add_parser('analyze',help='核对通过后生成品类和关键词分析')
+ a.add_argument('--batch',type=Path,action='append',required=True);a.add_argument('--destination',type=Path,required=True);a.add_argument('--focus',action='append');a.add_argument('--min-search',type=float,default=10000);a.add_argument('--min-clicks',type=float,default=3000);a.add_argument('--min-growth',type=float,default=5)
  args=p.parse_args(argv);date.fromisoformat(args.run_date)
  if not re.fullmatch(r'[A-Za-z0-9_-]+',args.batch_name):p.error('batch-name只能包含字母、数字、下划线和短横线')
  if getattr(args,'limit',None) is not None and args.limit<=0:p.error('limit须为正整数')
- if args.command=='verify':result=verify_batch(args.directory)
+ if args.command=='catalog-import':
+  from research_catalog import import_catalog
+  result=import_catalog(args.file,args.destination,args.chunk_size)
+ elif args.command=='audit':
+  from research_audit import audit
+  if args.report and args.report.exists():raise ValueError('核对报告已存在，请用新文件名')
+  result=audit(args.batch)
+  if args.report:write(args.report,result)
+ elif args.command=='analyze':
+  from research_analysis import analyze
+  result=analyze(args.batch,args.destination,args.focus or ['家纺','宠物'],args.min_search,args.min_clicks,args.min_growth)
+ elif args.command=='verify':result=verify_batch(args.directory)
  elif args.command=='compare':
   verify_batch(args.previous);verify_batch(args.current)
   before=json.loads((args.previous/'manifest.json').read_text());after=json.loads((args.current/'manifest.json').read_text())
@@ -160,7 +177,7 @@ def main(argv=None):
  elif args.command=='lookup':result=lookup(args)
  else:
   with env.environment(args):result=live(args)
- print(json.dumps(result,ensure_ascii=False));return 0 if result['status'] not in ('partial','complete_with_issues') else 1
+ print(json.dumps(result,ensure_ascii=False));return 0 if result['status'] not in ('failed','partial','complete_with_issues') else 1
 
 if __name__=='__main__':
  try:sys.exit(main())

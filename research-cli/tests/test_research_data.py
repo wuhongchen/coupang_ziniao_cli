@@ -46,5 +46,19 @@ class ResearchDataTests(unittest.TestCase):
    self.assertEqual(verify_batch(p)['categories'],1)
    (p/'raw/x.gz').write_bytes(b'bad')
    with self.assertRaises(ValueError):verify_batch(p)
+ def test_subscription_skip_requires_matching_hashed_page_evidence(self):
+  with tempfile.TemporaryDirectory() as t:
+   p=Path(t);page={'url':'https://wing.coupang.com/tenants/business-insight/category-analysis/detail?c_code=123','text':'立即订阅查看详情！'}
+   b=gzip.compress(json.dumps(page).encode());(p/'access.gz').write_bytes(b)
+   skip={'c_code':'123','reason':'subscription_required','evidence':{'path':'access.gz','sha256':hashlib.sha256(b).hexdigest()}}
+   (p/'分类编号目录.json').write_text(json.dumps(self.catalog()))
+   (p/'manifest.json').write_text(json.dumps({'status':'complete','results':{},'skipped':{'code:123':skip}}))
+   for name in ['商品榜单','关键词搜索量']:(p/(name+'.csv')).write_text('分类编号\n')
+   result=verify_batch(p)
+   self.assertEqual(result['categories'],0);self.assertEqual(len(result['skipped']),1)
+   page['text']='发生了错误';b=gzip.compress(json.dumps(page).encode());(p/'access.gz').write_bytes(b)
+   skip['evidence']['sha256']=hashlib.sha256(b).hexdigest()
+   (p/'manifest.json').write_text(json.dumps({'status':'complete','results':{},'skipped':{'code:123':skip}}))
+   with self.assertRaises(ValueError):verify_batch(p)
 
 if __name__=='__main__':unittest.main()
