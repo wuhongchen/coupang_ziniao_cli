@@ -30,6 +30,7 @@ def analyze(directories,destination,focus,min_search=10000,min_clicks=3000,min_g
   for e in m['results'].values():
    d=json.loads(inside(root,e['file']).read_text());ps=d['products']['rows'];clicks=[value(r['metrics'],'点击量') or 0 for r in ps];total=sum(clicks)
    c={'code':e['c_code'],'root':d['breadcrumb'][0],'path':' > '.join(d['breadcrumb']),'breadcrumb':d['breadcrumb'],'exposure':value(d['summary'],'搜索曝光量'),'clicks':value(d['summary'],'点击量'),'exposure_growth':growth(d['summary'],'搜索曝光量'),'click_growth':growth(d['summary'],'点击量'),'product_rows':len(ps),'keyword_rows':len(d['keywords']['rows']),'top5_sample_click_share':sum(sorted(clicks,reverse=True)[:5])/total if total else None,'observed_at':d['observed_at'],'source':d['url']}
+   shares=d.get('chart_shares') or {};c.update(search_share_pct=shares.get('Search'),ad_share_pct=shares.get('Ad'))
    categories.append(c)
    for r in d['keywords']['rows']:
     keywords.append({'word':r['title'],'code':c['code'],'root':c['root'],'path':c['path'],'breadcrumb':c['breadcrumb'],'search':value(r['metrics'],'搜索量'),'growth':growth(r['metrics'],'搜索量'),'exposure':value(r['metrics'],'搜索曝光量'),'clicks':value(r['metrics'],'点击量'),'click_growth':growth(r['metrics'],'点击量'),'price':value(r['metrics'],'平均价格'),'observed_at':d['keywords']['pages'][int(r.get('page',1))-1].get('archived_at',d['observed_at']),'source':d['url']})
@@ -49,13 +50,14 @@ def analyze(directories,destination,focus,min_search=10000,min_clicks=3000,min_g
   rising=sum(c['click_growth'] is not None and c['click_growth']>0 for c in cs);falling=sum(c['click_growth'] is not None and c['click_growth']<0 for c in cs)
   report['groups'][name]={'categories':len(cs),'click_rising':rising,'click_falling':falling,'keyword_candidates':good,'top_categories':ranked[:30]}
   lines.extend(['## '+name,'',f'类目数 {len(cs)}，点击增长类目 {rising}，下降类目 {falling}；类目个数不等于市场增长率。','', '### 类目点击前30',''])
-  table(['编号','类目','点击','点击变化','搜索曝光','曝光变化','样本前5点击占比'],[[c['code'],c['path'],fmt(c['clicks']),fmt(c['click_growth'],True),fmt(c['exposure']),fmt(c['exposure_growth'],True),fmt(c['top5_sample_click_share']*100,True) if c['top5_sample_click_share'] is not None else '未知'] for c in ranked[:30]])
+  table(['编号','类目','点击','点击变化','搜索曝光','曝光变化','样本前5点击占比','Search占比','Ad占比'],[[c['code'],c['path'],fmt(c['clicks']),fmt(c['click_growth'],True),fmt(c['exposure']),fmt(c['exposure_growth'],True),fmt(c['top5_sample_click_share']*100,True) if c['top5_sample_click_share'] is not None else '未知',f"{c['search_share_pct']:.2f}%" if c['search_share_pct'] is not None else '未知',f"{c['ad_share_pct']:.2f}%" if c['ad_share_pct'] is not None else '未知'] for c in ranked[:30]])
   lines.extend(['### 搜索与点击同时增长的关键词','',f'筛选门槛：搜索量≥{min_search}，搜索增长>{min_growth}%，类目内点击≥{min_clicks}且点击增长>0。按类目内点击排序，最多展示40条；品牌词、泛词仍需人工筛选。',''])
   table(['关键词','类目','搜索','搜索变化','点击','点击变化','页面平均价₩'],[[w['word'],w['path'],fmt(w['search']),fmt(w['growth'],True),fmt(w['clicks']),fmt(w['click_growth'],True),fmt(w['price'])] for w in good[:40]])
   catmap={c['code']:c for c in cs};divergent=[w for w in good if catmap[w['code']]['click_growth'] is not None and catmap[w['code']]['click_growth']<0]
   if divergent:
    lines.extend(['### 关键词上涨但所在类目下降','', '这些词是细分候选，不能据此宣称整个类目增长。',''])
    table(['关键词','关键词点击变化','类目点击变化'],[[w['word'],fmt(w['click_growth'],True),fmt(catmap[w['code']]['click_growth'],True)] for w in divergent[:15]])
+ lines.extend(['## 页面曝光构成','',f"Search/Ad占比有效覆盖 {sum(c['ad_share_pct'] is not None for c in categories)}/{len(categories)} 个类目。",'占比直接保留页面Search/Ad口径，单位为百分比；不将其解释为店铺广告ROAS、点击占比或自然成交占比。不跨类目求和，不因Ad占比高就建议加预算。缺失为未知。',''])
  destination.mkdir(parents=True)
  (destination/'分析报告.md').write_text('\n'.join(lines),encoding='utf-8')
  (destination/'分析数据.json').write_text(json.dumps(report,ensure_ascii=False,indent=2),encoding='utf-8')

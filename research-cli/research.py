@@ -143,6 +143,8 @@ def main(argv=None):
  q=sub.add_parser('lookup');q.add_argument('--ids-file',type=Path,required=True);q.add_argument('--lookup-url',required=True);q.add_argument('--key-env',required=True);q.add_argument('--destination',type=Path,required=True)
  i=sub.add_parser('catalog-import',help='从下载的官方XLSX导入去重分类编号')
  i.add_argument('--file',type=Path,required=True);i.add_argument('--destination',type=Path,required=True);i.add_argument('--chunk-size',type=int,default=100)
+ a=sub.add_parser('backfill-shares',help='从已有归档补提取Search/Ad占比并核对，不访问网页')
+ a.add_argument('--batch',type=Path,action='append',required=True);a.add_argument('--report',type=Path,required=True)
  a=sub.add_parser('audit',help='离线核对一个或多个显式批次的全部字段及原始证据')
  a.add_argument('--batch',type=Path,action='append',required=True);a.add_argument('--report',type=Path)
  a=sub.add_parser('analyze',help='核对通过后生成品类和关键词分析')
@@ -153,6 +155,10 @@ def main(argv=None):
  if args.command=='catalog-import':
   from research_catalog import import_catalog
   result=import_catalog(args.file,args.destination,args.chunk_size)
+ elif args.command=='backfill-shares':
+  from research_shares import backfill
+  if args.report.exists():raise ValueError('报告已存在，请用新文件名')
+  result=backfill(args.batch);write(args.report,result)
  elif args.command=='audit':
   from research_audit import audit
   if args.report and args.report.exists():raise ValueError('核对报告已存在，请用新文件名')

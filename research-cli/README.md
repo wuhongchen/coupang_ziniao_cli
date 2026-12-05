@@ -170,3 +170,14 @@ python3 -m compileall -q research-cli
 报告展示类目点击排名、搜索与点击双增长关键词，以及“关键词上涨但类目下降”的分歧。候选门槛为搜索量至少min-search、点击至少min-clicks、搜索增长严格大于min-growth且点击增长大于0；不是平台评分或自动选品决策。关键词跨类目保留该范围内点击最高的一条，不求和；空格变体不合并。商品样本前5点击占比不等于品牌或全市场份额。品牌词、机器翻译、产品规格、成本与利润仍需人工核实。采集跨日会明确显示日期，不将滚动30天快照解释为同一时点。
 
 成功榜单会立即写入分类JSON，即使另一榜单失败也保留已完成工作；manifest仍记录未解决失败，不会因此把部分分类标为完整。
+
+### 补提取历史 Search / Ad 占比
+
+```bash
+./wing-research backfill-shares --batch /path/to/batch1 --batch /path/to/batch2 --report /path/to/new-report.json
+./wing-research analyze --batch /path/to/batch1 --batch /path/to/batch2 --destination /path/to/new-analysis
+```
+
+补提取只读取已有原始页面，先核对所有批次，再补充类目 JSON 和分类概览 CSV；不修改原始归档或 SHA256。只接受与类目身份及概览一致的归档，占比必须为 0–100，合计允许页面四舍五入误差（0.02 个百分点）。冲突停止，缺失或页面 No Data（包括 Search/Ad 都为0的占位值）保留未知。重复执行不会累加或重复插入。
+
+后续采集自动提取概览的 `chart_shares.Search` / `chart_shares.Ad`（百分数，例如 44.01），audit 核对原始证据；analyze 在 JSON、CSV 和报告类目表中显示 Search/Ad 占比及覆盖率。历史补提取另存 `chart_shares_source`，保留原归档路径、SHA256 与已有归档时间。占比不是店铺广告 ROAS、点击占比或自然成交占比，不能跨类目累加，也不直接作为加预算依据。

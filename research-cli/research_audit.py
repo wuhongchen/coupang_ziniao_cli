@@ -4,6 +4,7 @@ from pathlib import Path
 from urllib.parse import urlsplit,parse_qs
 from research_data import inside,validate_catalog
 from research_tables import render_tables
+from research_shares import extract_shares
 
 EMPTY_TEXT=('尚無可用資料','没有足够','数据不足','暂无数据','搜索量不足','不满足','没有数据','无法提供','데이터가 없습니다')
 def audit(directories):
@@ -35,7 +36,7 @@ def audit(directories):
     saved.add(code);d=json.loads(inside(root,e['file']).read_text());counts['categories']+=1
     if code not in local_expected or d.get('c_code')!=code or d.get('breadcrumb')!=e.get('names') or not d.get('breadcrumb') or d['breadcrumb'][0]!=m.get('root_category'):problem(code,'category_identity',root)
     if not valid_url(d.get('url',''),code) or d.get('preset')!=m.get('preset'):problem(code,'category_scope',root)
-    dates[d.get('observed_at','unknown')[:10]]+=1;category_summaries=[]
+    dates[d.get('observed_at','unknown')[:10]]+=1;category_summaries=[];share_evidence=[]
     for field,kind in [('products','product'),('keywords','keyword')]:
      tab=d[field];rows=tab['rows'];counts[field]+=len(rows);statuses[field+':'+tab['status']]+=1
      if len(rows)!=e.get(field) or tab['status']!=e.get('product_status' if field=='products' else 'keyword_status'):problem(code,'manifest_count_or_status',field)
@@ -45,7 +46,7 @@ def audit(directories):
      for page_number,ref in enumerate(tab['pages'],1):
       raw=inside(root,ref['path']).read_bytes();counts['raw_pages']+=1
       if hashlib.sha256(raw).hexdigest()!=ref['sha256']:problem(code,'hash',ref['path'])
-      page=json.loads(gzip.decompress(raw));evidence_text.append(page.get('text',''));category_summaries.append(page.get('summary'))
+      page=json.loads(gzip.decompress(raw));evidence_text.append(page.get('text',''));category_summaries.append(page.get('summary'));share_evidence.append((page.get('summary'),extract_shares(page.get('text','')),ref))
       if not valid_url(page.get('url',''),code) or page.get('breadcrumb')!=d.get('breadcrumb'):problem(code,'raw_identity',ref['path'])
       for row in page.get('rows',[]):
        source_rows.append({**row,'page':page_number})
@@ -64,6 +65,12 @@ def audit(directories):
       if rows or not evidence_text or not all(any(t in text for t in EMPTY_TEXT) for text in evidence_text):problem(code,'unavailable_evidence',field)
      elif tab['status']=='complete' and not rows:problem(code,'empty_complete',field)
     if d.get('summary') not in category_summaries:problem(code,'summary_evidence','分类概览与归档页面不一致')
+    shares=d.get('chart_shares')
+    if shares is not None:
+     matching=[ref for summary,values,ref in share_evidence if summary==d.get('summary') and values==shares and values is not None]
+     if not matching or (d.get('chart_shares_source') and d['chart_shares_source'] not in matching):problem(code,'chart_shares_evidence','占比或来源与同一概览归档不一致')
+     else:counts['chart_shares']+=1
+    else:warnings.append({'code':code,'check':'chart_shares_missing'})
    tables=render_tables(root,m)
    for name,expected_rows in tables.items():
     path=root/(name+'.csv')

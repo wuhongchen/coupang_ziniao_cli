@@ -2,11 +2,13 @@ from wing_category_runtime import *
 from wing_category_discover_v2 import open_route
 from urllib.parse import urlsplit,parse_qs
 import gzip,traceback
+from research_shares import extract_shares
 JS=Path(__file__).with_name('wing_category_extract.js').read_text()
 ATTEMPT=datetime.now().strftime('%Y%m%d_%H%M%S_%f')
 def now():return datetime.now(ZoneInfo('Asia/Shanghai')).isoformat()
 def snap():
  r=ev(JS)
+ r['chart_shares']=extract_shares(r.get('text',''))
  if any(t in r.get('text','') for t in ('立即订阅查看详情','지금 구독하고 확인')):raise RuntimeError('SUBSCRIPTION_REQUIRED: 商业洞察订阅权限不可用')
  return r
 def mark_text(selector,text,attr):

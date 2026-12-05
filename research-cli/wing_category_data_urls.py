@@ -75,7 +75,7 @@ def run_urls(limit=None,retry_unavailable=False,codes=None):
        write('diagnostics/page_errors/'+code+'_'+str(attempt+1)+'.json',data[field]);raise RuntimeError('Wing页面发生了错误')
      else:
       for ref in data[field]['pages']:ref.setdefault('archived_at',data[field].get('observed_at',data.get('observed_at',now())))
-    rfinal=snap();data['summary']=rfinal['summary'];data['observed_at']=now();write(path,data)
+    rfinal=snap();data['summary']=rfinal['summary'];data['chart_shares']=rfinal.get('chart_shares');data.pop('chart_shares_source',None);data['observed_at']=now();write(path,data)
     m['results'][key]={**route,'url':url,'file':path,'products':len(data['products']['rows']),'keywords':len(data['keywords']['rows']),'product_status':data['products']['status'],'keyword_status':data['keywords']['status']}
     m['failures'].pop(key,None)
     for failed_key,detail in list(m['failures'].items()):

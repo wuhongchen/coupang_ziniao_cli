@@ -17,7 +17,7 @@ def render_tables(root,m):
  for key,e in m['results'].items():
   d=json.loads((P/e['file']).read_text());base={'分类编号':e['c_code'],'分类路径':' > '.join(e['names']),'韩文分类路径':' > '.join(e.get('names_ko',[])),'分类位置':key,'采集时间':d['observed_at'],'统计窗口':'过去30天（页面LAST_31_1_DAYS）','来源地址':d['url']}
   routes.append({**base,'商品条数':e['products'],'关键词条数':e['keywords'],'商品状态':STATUS_ZH.get(e['product_status'],e['product_status']),'关键词状态':STATUS_ZH.get(e['keyword_status'],e['keyword_status'])})
-  summary.append({**base,**metric_fields(d['summary']),'页面Search占比':d.get('chart_shares',{}).get('Search'),'页面Ad占比':d.get('chart_shares',{}).get('Ad')})
+  summary.append({**base,**metric_fields(d['summary']),'页面Search占比':(d.get('chart_shares') or {}).get('Search'),'页面Ad占比':(d.get('chart_shares') or {}).get('Ad')})
   for kind,target in [('products',prods),('keywords',keys)]:
    for r in d[kind]['rows']:
     archive=d[kind]['pages'][int(r.get('page',1))-1].get('archived_at',d['observed_at'])
